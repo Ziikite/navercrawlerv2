@@ -138,6 +138,7 @@ async def fetch_all(
 CAFE_SEARCH_URL = "https://search.naver.com/search.naver"
 _BROWSER_UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
                "(KHTML, like Gecko) Chrome/131.0 Safari/537.36")
+_CAFE_DELAY = 1.0   # 요청 간격(초) — 짧으면 네이버가 403으로 차단
 _NEXT_RE = re.compile(r"""(https://s\.search\.naver\.com/p/cafe/[^"']+)""")
 
 
@@ -189,28 +190,38 @@ async def fetch_cafe(
 
     async with httpx.AsyncClient(timeout=15.0, headers={"User-Agent": _BROWSER_UA},
                                  follow_redirects=True) as client:
-        day = date_to
-        while day >= date_from and len(results) < max_items:
-            ymd = day.strftime("%Y%m%d")
-            r = await client.get(CAFE_SEARCH_URL, params={
-                "ssc": "tab.cafe.all", "query": query,
-                "nso": f"so:dd,p:from{ymd}to{ymd}",
-            })
-            r.raise_for_status()
-            page, referer = r.text, str(r.url)
-            added = add(_parse_cafe_html(page, day))
-            m = _NEXT_RE.search(page)
-            next_url = html.unescape(m.group(1)) if m else None
-            # 다음 페이지(30건씩) — 새 글이 안 나오면 그날은 끝
-            while next_url and added and len(results) < max_items:
-                await asyncio.sleep(0.15)
-                r = await client.get(next_url, headers={"Referer": referer})
-                r.raise_for_status()
-                j = r.json()
-                page = "".join(c.get("html", "") for c in j.get("collection", []))
-                added = add(_parse_cafe_html(page, day))
-                next_url = j.get("url")
-            day -= timedelta(days=1)
-            await asyncio.sleep(0.15)
-
+        try:
+            await _crawl_cafe_days(client, query, date_from, date_to, max_items, results, add)
+        except httpx.HTTPStatusError as exc:
+            # 요청이 몰리면 네이버가 403으로 막음 → 모은 만큼만 분석 (하나도 없으면 오류)
+            if exc.response.status_code != 403 or not results:
+                raise
+            print(f"[WARN] 카페 수집 중단(403): {len(results)}건까지 수집, "
+                  f"가장 오래된 날짜 {results[-1]['parsed_date']}")
     return results
+
+
+async def _crawl_cafe_days(client, query, date_from, date_to, max_items, results, add):
+    day = date_to
+    while day >= date_from and len(results) < max_items:
+        ymd = day.strftime("%Y%m%d")
+        r = await client.get(CAFE_SEARCH_URL, params={
+            "ssc": "tab.cafe.all", "query": query,
+            "nso": f"so:dd,p:from{ymd}to{ymd}",
+        })
+        r.raise_for_status()
+        page, referer = r.text, str(r.url)
+        added = add(_parse_cafe_html(page, day))
+        m = _NEXT_RE.search(page)
+        next_url = html.unescape(m.group(1)) if m else None
+        # 다음 페이지(30건씩) — 새 글이 안 나오면 그날은 끝
+        while next_url and added and len(results) < max_items:
+            await asyncio.sleep(_CAFE_DELAY)
+            r = await client.get(next_url, headers={"Referer": referer})
+            r.raise_for_status()
+            j = r.json()
+            page = "".join(c.get("html", "") for c in j.get("collection", []))
+            added = add(_parse_cafe_html(page, day))
+            next_url = j.get("url")
+        day -= timedelta(days=1)
+        await asyncio.sleep(_CAFE_DELAY)

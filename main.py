@@ -114,9 +114,10 @@ async def api_analyze(req: AnalyzeReq):
         raise HTTPException(404, "해당 기간에 검색 결과가 없습니다")
 
     loop = asyncio.get_event_loop()
-    freq  = await loop.run_in_executor(None, freq_analysis, items)
-    senti = await loop.run_in_executor(None, sentiment_analysis, items)
-    net   = await loop.run_in_executor(None, network_analysis, items)
+    senti  = await loop.run_in_executor(None, sentiment_analysis, items, req.query)
+    labels = [a["label"] for a in senti["articles"]]
+    freq   = await loop.run_in_executor(None, freq_analysis, items, labels)
+    net    = await loop.run_in_executor(None, network_analysis, items, labels)
 
     dates = [i["parsed_date"] for i in items if i.get("parsed_date")]
     return {
@@ -149,7 +150,7 @@ async def send_email(req: EmailReq):
         avg_str    = f"+{avg}" if avg > 0 else str(avg)
         scolor     = "#03c75a" if avg > 0 else ("#ff4757" if avg < 0 else "#7e8fa8")
         slabel     = "긍정 우세" if avg > 0 else ("부정 우세" if avg < 0 else "중립")
-        stype_map  = {"news": "뉴스", "blog": "블로그", "web": "웹문서"}
+        stype_map  = {"news": "뉴스", "blog": "블로그", "cafe": "카페", "web": "웹문서"}
         stype_label= stype_map.get(req.search_type, req.search_type)
         now        = datetime.now().strftime("%Y-%m-%d %H:%M")
 
@@ -259,9 +260,10 @@ async def send_email(req: EmailReq):
             buf = io.StringIO()
             buf.write("\ufeff")
             w = csv.writer(buf)
-            w.writerow(["순위", "키워드", "빈도"])
+            w.writerow(["순위", "키워드", "빈도", "긍정 글 등장", "부정 글 등장", "중립 글 등장"])
             for i, kw in enumerate(req.frequency, 1):
-                w.writerow([i, kw["word"], kw["count"]])
+                w.writerow([i, kw["word"], kw["count"], kw.get("positive", 0),
+                            kw.get("negative", 0), kw.get("neutral", 0)])
             att = MIMEBase("application", "octet-stream")
             att.set_payload(buf.getvalue().encode("utf-8"))
             encoders.encode_base64(att)

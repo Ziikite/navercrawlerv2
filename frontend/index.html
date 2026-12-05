@@ -352,6 +352,15 @@ select {
 .senti-item-title { color: var(--text2); display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; flex: 1; }
 .senti-item-title a { color: inherit; text-decoration: none; }
 .senti-item-title a:hover { color: var(--green); }
+.senti-item-body { flex: 1; min-width: 0; }
+.ev-list { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+.ev-chip { display: inline-flex; align-items: center; gap: 3px; padding: 1px 7px; border-radius: 10px; font-size: 11px; line-height: 1.6; border: 1px solid var(--b1); background: var(--bg3); color: var(--text2); cursor: help; white-space: nowrap; }
+.ev-chip b { font-family: 'IBM Plex Mono', monospace; font-weight: 600; }
+.ev-chip.pos b { color: var(--green); }
+.ev-chip.neg b { color: var(--red); }
+.ev-chip i { font-style: normal; font-size: 10px; color: var(--amber); }
+.ev-none { font-size: 11px; color: var(--text3); }
+.senti-howto { font-size: 11px; line-height: 1.6; color: var(--text3); margin-top: 14px; padding-top: 10px; border-top: 1px dashed var(--b1); }
 
 /* ── NETWORK ─────────────────────────────────────────────────────────────── */
 #networkWrap { width: 100%; min-height: 520px; position: relative; overflow: hidden; background: var(--bg); border-radius: 2px; transition: background .25s; }
@@ -446,7 +455,7 @@ select {
       <div class="search-row">
         <div class="form-field"><label>검색어</label><input type="text" id="queryInput" placeholder="예) 인공지능, 스타트업, ESG 경영" autocomplete="off"></div>
         <div class="form-field sm"><label>검색 유형</label>
-          <select id="searchType" onchange="onSearchTypeChange()">
+          <select id="searchType">
             <option value="news">뉴스</option>
             <option value="blog">블로그</option>
             <option value="cafe">카페</option>
@@ -460,9 +469,6 @@ select {
         <div class="form-field sm" id="wrapDateTo">
           <label>종료일</label>
           <input type="date" id="dateTo">
-        </div>
-        <div id="cafeNotice" style="display:none;align-self:flex-end;font-size:11px;color:var(--amber);font-family:'IBM Plex Mono',monospace;padding-bottom:10px;white-space:nowrap">
-          ⚠ 카페는 날짜 필터 미지원
         </div>
         <div class="form-field xs"><label>최대 건수</label><input type="number" id="maxItems" value="300" min="10" max="1000"></div>
         <div class="form-field xs" style="justify-content:flex-end">
@@ -498,7 +504,7 @@ select {
 
     <div class="panel">
       <div class="panel-hdr">
-        <div class="panel-title"><div class="ptdot" style="background:var(--green)"></div>키워드 빈도 분석</div>
+        <div class="panel-title"><div class="ptdot" style="background:var(--green)"></div>키워드 빈도 · 감정 분포</div>
         <span id="freqBadge" style="font-family:'IBM Plex Mono',monospace;font-size:11px;color:var(--text3)"></span>
       </div>
       <div class="panel-body" id="freqBody" style="height:460px">
@@ -528,9 +534,10 @@ select {
           </div>
         </div>
         <div class="net-legend" id="netLegend">
-          <div class="net-leg-item"><div class="net-leg-dot" style="background:var(--green)"></div>긍정</div>
-          <div class="net-leg-item"><div class="net-leg-dot" style="background:var(--red)"></div>부정</div>
-          <div class="net-leg-item"><div class="net-leg-dot" style="background:var(--blue)"></div>중립</div>
+          <div class="net-leg-item"><div class="net-leg-dot" style="background:var(--green)"></div>긍정 글 비율 높음</div>
+          <div class="net-leg-item"><div class="net-leg-dot" style="background:var(--red)"></div>부정 글 비율 높음</div>
+          <div class="net-leg-item"><div class="net-leg-dot" style="background:var(--blue)"></div>비슷함 / 감정 없음</div>
+          <div class="net-leg-item">· 그 단어가 나온 게시글 기준, 한쪽으로 치우칠수록 진함</div>
         </div>
         <div id="netTooltip" class="net-tooltip"></div>
       </div>
@@ -561,7 +568,7 @@ select {
           <tr style="background:var(--bg3);border-bottom:2px solid var(--b1)">
             <th style="padding:8px 10px;text-align:left;color:var(--text2);font-weight:500;white-space:nowrap;width:60px">감정</th>
             <th style="padding:8px 10px;text-align:left;color:var(--text2);font-weight:500;white-space:nowrap;width:70px;cursor:pointer" onclick="sortArticles('score')" id="thScore">점수 ↕</th>
-            <th style="padding:8px 10px;text-align:left;color:var(--text2);font-weight:500">제목</th>
+            <th style="padding:8px 10px;text-align:left;color:var(--text2);font-weight:500">제목 · 점수 근거</th>
             <th style="padding:8px 10px;text-align:left;color:var(--text2);font-weight:500;white-space:nowrap;width:100px;cursor:pointer" onclick="sortArticles('date')" id="thDate">날짜 ↕</th>
           </tr>
         </thead>
@@ -708,15 +715,6 @@ function onFetchAllChange() {
   inp.disabled = all;
 }
 
-function onSearchTypeChange() {
-  const isCafe = document.getElementById('searchType').value === 'cafe';
-  document.getElementById('dateFrom').disabled = isCafe;
-  document.getElementById('dateTo').disabled   = isCafe;
-  document.getElementById('wrapDateFrom').style.opacity = isCafe ? '.4' : '1';
-  document.getElementById('wrapDateTo').style.opacity   = isCafe ? '.4' : '1';
-  document.getElementById('cafeNotice').style.display   = isCafe ? 'block' : 'none';
-}
-
 // ── ANALYZE ───────────────────────────────────────────────────────────────
 async function doAnalyze() {
   const cid = document.getElementById('clientId').value.trim();
@@ -804,6 +802,8 @@ function renderFreq(freq) {
   body.innerHTML = '<canvas id="freqCanvas" style="max-height:440px"></canvas>';
   if (_fc) _fc.destroy();
   const top  = freq.slice(0, 20);
+  const red  = getComputedStyle(document.documentElement).getPropertyValue('--red').trim();
+  const gray = getComputedStyle(document.documentElement).getPropertyValue('--text3').trim();
   const grid = getComputedStyle(document.documentElement).getPropertyValue('--chart-grid').trim();
   const lbl  = getComputedStyle(document.documentElement).getPropertyValue('--chart-label').trim();
   const ttBg = getComputedStyle(document.documentElement).getPropertyValue('--chart-tooltip-bg').trim();
@@ -813,20 +813,27 @@ function renderFreq(freq) {
     type: 'bar',
     data: {
       labels: top.map(d => d.word),
-      datasets: [{ data: top.map(d => d.count),
-        backgroundColor: top.map((_, i) => hexAlpha(grn, 1 - i * .04)),
-        borderColor: hexAlpha(grn, .3),
-        borderWidth: 1, borderRadius: 2 }]
+      // 각 등장 횟수를 그 단어가 나온 게시글의 감정으로 나눔 → 막대 전체 길이 = 빈도
+      datasets: [
+        { label: '긍정', data: top.map(d => d.positive || 0), backgroundColor: hexAlpha(grn, .85) },
+        { label: '부정', data: top.map(d => d.negative || 0), backgroundColor: hexAlpha(red, .85) },
+        { label: '중립', data: top.map(d => d.neutral  || 0), backgroundColor: hexAlpha(gray, .45) },
+      ]
     },
     options: {
       indexAxis: 'y', responsive: true, maintainAspectRatio: false,
-      plugins: { legend: { display: false },
+      plugins: { legend: { display: true, position: 'top', align: 'end',
+          labels: { color: lbl, boxWidth: 10, font: { size: 11 } } },
         tooltip: { backgroundColor: ttBg, borderColor: ttBr, borderWidth: 1,
           titleColor: getComputedStyle(document.documentElement).getPropertyValue('--text').trim(),
-          bodyColor: grn, callbacks: { label: c => ` ${c.raw.toLocaleString()}회` } } },
+          bodyColor: getComputedStyle(document.documentElement).getPropertyValue('--text').trim(),
+          callbacks: {
+            title: c => `${c[0].label} · 총 ${top[c[0].dataIndex].count.toLocaleString()}회`,
+            label: c => { const t = top[c.dataIndex].count || 1;
+              return ` ${c.dataset.label} 글에서 ${c.raw.toLocaleString()}회 (${Math.round(c.raw / t * 100)}%)`; } } } },
       scales: {
-        x: { grid: { color: grid }, ticks: { color: lbl, font: { family: 'IBM Plex Mono', size: 12 } } },
-        y: { grid: { display: false }, ticks: { color: getComputedStyle(document.documentElement).getPropertyValue('--text').trim(), font: { family: 'Noto Sans KR', size: 13 } } }
+        x: { stacked: true, grid: { color: grid }, ticks: { color: lbl, font: { family: 'IBM Plex Mono', size: 12 } } },
+        y: { stacked: true, grid: { display: false }, ticks: { color: getComputedStyle(document.documentElement).getPropertyValue('--text').trim(), font: { family: 'Noto Sans KR', size: 13 } } }
       }
     }
   });
@@ -861,6 +868,13 @@ function renderSenti(s) {
       <div class="senti-sec-title" style="margin-top:16px"><span style="color:var(--red)">▼</span> 부정 상위 5</div>
       <div class="senti-list" id="slNeg"></div>
     </div>
+  </div>
+  <div class="senti-howto">
+    <b>점수 계산</b> = 글(제목+요약)에 나온 감정 표현 점수의 합. KNU 감정사전(±1~2점, "좋지 않다" 같은 구문 포함)과 보완 사전(data/custom_senti.txt)을 씁니다.
+    단어 뒤에 <i>않·못·없</i>이 붙거나 앞에 <i>안·못</i>이 오면 부호 반전, <i>정말·너무·매우</i> 등 강조어가 앞에 오면 ×1.5.
+    같은 표현은 글당 한 번만 반영하고, 복합명사의 앞부분(질병관리청의 '질병' 등)은 채점하지 않습니다.
+    ${(s.excluded_terms || []).length ? `검색어(${s.excluded_terms.map(esc).join(', ')})가 나온 자리는 채점에서 제외합니다.` : ''}
+    각 글 아래 표현에 마우스를 올리면 적용된 규칙이 보입니다.
   </div>`;
   if (_sc) _sc.destroy();
   const ttBg = getComputedStyle(document.documentElement).getPropertyValue('--chart-tooltip-bg').trim();
@@ -884,11 +898,24 @@ function renderSenti(s) {
 }
 function sentiList(id, items, cls) {
   const el = document.getElementById(id); if (!el) return;
+  if (!items.length) { el.innerHTML = '<div class="ev-none">해당하는 글이 없습니다</div>'; return; }
   el.innerHTML = items.map(it =>
     `<div class="senti-item ${cls}">
-      <div class="senti-item-score">${it.score > 0 ? '+' : ''}${it.score}</div>
-      <div class="senti-item-title"><a href="${esc(it.link)}" target="_blank" rel="noopener">${esc(it.title)}</a></div>
+      <div class="senti-item-score">${fmtScore(it.score)}</div>
+      <div class="senti-item-body">
+        <div class="senti-item-title"><a href="${esc(it.link)}" target="_blank" rel="noopener">${esc(it.title)}</a></div>
+        <div class="ev-list">${evChips(it.evidence)}</div>
+      </div>
     </div>`).join('');
+}
+function fmtScore(v) { v = Math.round((v || 0) * 10) / 10; return (v > 0 ? '+' : '') + v; }
+// 점수 근거: 표현 + 반영 점수, 반전/강조 표시, 마우스오버로 상세 규칙
+function evChips(ev) {
+  if (!ev || !ev.length) return '<span class="ev-none">감정 표현 없음 → 0점</span>';
+  return ev.map(e => {
+    const mark = (e.note.includes('반전') ? '<i>↺반전</i>' : '') + (e.note.includes('강조') ? '<i>↑강조</i>' : '');
+    return `<span class="ev-chip ${e.score > 0 ? 'pos' : 'neg'}" title="${esc(e.note)}">${esc(e.term)} <b>${fmtScore(e.score)}</b>${mark}</span>`;
+  }).join('');
 }
 
 // ── NETWORK (D3) ──────────────────────────────────────────────────────────
@@ -934,7 +961,10 @@ function renderNet(net) {
   const link = g.append('g').selectAll('line').data(lks).join('line')
     .attr('stroke', lnk).attr('stroke-width', d => wSc(d.weight)).attr('stroke-opacity', .9);
 
-  const nc = d => d.sentiment > 0 ? grn : d.sentiment < 0 ? red : blue;
+  // 등장 글 중 긍정/부정 비율(tone)만큼 중립색 → 긍정/부정색으로 진해짐
+  const nc = d => { const t = d.tone ?? d.sentiment ?? 0;
+    return t > 0 ? d3.interpolateRgb(blue, grn)(Math.min(1, t * 1.5))
+         : t < 0 ? d3.interpolateRgb(blue, red)(Math.min(1, -t * 1.5)) : blue; };
 
   const ng = g.append('g').selectAll('g').data(nl).join('g').attr('cursor', 'grab')
     .call(d3.drag()
@@ -948,9 +978,12 @@ function renderNet(net) {
 
   const tt = document.getElementById('netTooltip');
   ng.on('mouseover', (ev, d) => {
-      const sl = d.sentiment > 0 ? '긍정' : d.sentiment < 0 ? '부정' : '중립';
+      const pn = (d.pos_docs || 0) + (d.neg_docs || 0);
+      const sl = pn ? `감정 글 중 긍정 ${Math.round((d.pos_docs || 0) / pn * 100)}%` : '감정 표현 없음';
       tt.style.display = 'block';
-      tt.innerHTML = `<strong>${d.label}</strong> &nbsp;·&nbsp; ${d.value}회 &nbsp;·&nbsp; ${sl}`;
+      tt.innerHTML = `<strong>${esc(d.label)}</strong> &nbsp;·&nbsp; ${d.value}회 &nbsp;·&nbsp; ${sl}<br>`
+        + `등장 글: <span style="color:var(--green)">긍정 ${d.pos_docs || 0}</span> · `
+        + `<span style="color:var(--red)">부정 ${d.neg_docs || 0}</span> · 중립 ${d.neu_docs || 0}`;
     })
     .on('mousemove', ev => { const r = wrap.getBoundingClientRect(); tt.style.left = (ev.clientX - r.left + 14) + 'px'; tt.style.top = (ev.clientY - r.top - 10) + 'px'; })
     .on('mouseleave', () => { tt.style.display = 'none'; });
@@ -1035,22 +1068,24 @@ function _renderArticlePage() {
     tbody.innerHTML = slice.map((a, idx) => {
       const even = ((_artPage - 1) * ART_PER_PAGE + idx) % 2 === 0;
       const bg   = even ? 'var(--bg2)' : 'var(--bg3)';
-      const [dot, scoreStr, labelStr] =
+      const [dot, , labelStr] =
         a.label === 'positive' ? ['var(--green)',  (a.score > 0 ? '+' : '') + a.score, '긍정'] :
         a.label === 'negative' ? ['var(--red)',    String(a.score), '부정'] :
                                  ['var(--text3)',  String(a.score), '중립'];
+      const split = (a.pos_score || a.neg_score) ? `<div style="font-size:10px;color:var(--text3);font-weight:400;margin-top:2px" title="긍정 표현 합 / 부정 표현 합">${fmtScore(a.pos_score)} / ${fmtScore(a.neg_score)}</div>` : '';
       return `<tr style="background:${bg};border-bottom:1px solid var(--b1)">
         <td style="padding:7px 10px;white-space:nowrap">
           <span style="display:inline-flex;align-items:center;gap:5px;font-size:11px;font-family:'IBM Plex Mono',monospace;color:${dot}">
             <span style="width:7px;height:7px;border-radius:50%;background:${dot};flex-shrink:0"></span>${labelStr}
           </span>
         </td>
-        <td style="padding:7px 10px;font-family:'IBM Plex Mono',monospace;font-size:12px;color:${dot};font-weight:600;white-space:nowrap">${scoreStr}</td>
+        <td style="padding:7px 10px;font-family:'IBM Plex Mono',monospace;font-size:12px;color:${dot};font-weight:600;white-space:nowrap">${fmtScore(a.score)}${split}</td>
         <td style="padding:7px 10px;line-height:1.45">
           <a href="${esc(a.link)}" target="_blank" rel="noopener"
              style="color:var(--text);text-decoration:none;font-size:13px"
              onmouseover="this.style.color='var(--blue)'" onmouseout="this.style.color='var(--text)'"
           >${esc(a.title) || '(제목 없음)'}</a>
+          <div class="ev-list">${evChips(a.evidence)}</div>
         </td>
         <td style="padding:7px 10px;color:var(--text3);font-size:12px;font-family:'IBM Plex Mono',monospace;white-space:nowrap">${a.date || '—'}</td>
       </tr>`;

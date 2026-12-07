@@ -361,6 +361,19 @@ select {
 .ev-chip i { font-style: normal; font-size: 10px; color: var(--amber); }
 .ev-none { font-size: 11px; color: var(--text3); }
 .senti-howto { font-size: 11px; line-height: 1.6; color: var(--text3); margin-top: 14px; padding-top: 10px; border-top: 1px dashed var(--b1); }
+.term-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+.term-row { border-bottom: 1px solid var(--b1); }
+.term-row summary { display: grid; grid-template-columns: 110px 1fr 92px; align-items: center; gap: 10px; padding: 7px 4px; cursor: pointer; font-size: 13px; list-style: none; }
+.term-row summary::-webkit-details-marker { display: none; }
+.term-row summary:hover { background: var(--bg4); }
+.term-name { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.term-name::before { content: '▸ '; color: var(--text3); }
+.term-row[open] .term-name::before { content: '▾ '; }
+.term-bar { height: 8px; background: var(--bg4); border-radius: 4px; overflow: hidden; }
+.term-bar div { height: 100%; border-radius: 4px; }
+.term-num { font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: var(--text2); text-align: right; white-space: nowrap; }
+.term-rel { padding: 4px 4px 10px 22px; display: flex; flex-direction: column; gap: 3px; }
+.term-rel-row { display: grid; grid-template-columns: 96px 1fr 92px; align-items: center; gap: 10px; font-size: 12px; color: var(--text2); }
 
 /* ── NETWORK ─────────────────────────────────────────────────────────────── */
 #networkWrap { width: 100%; min-height: 520px; position: relative; overflow: hidden; background: var(--bg); border-radius: 2px; transition: background .25s; }
@@ -387,7 +400,7 @@ select {
 @media (max-width: 900px) {
   .analysis-grid { grid-template-columns: 1fr; }
   .span2 { grid-column: auto; }
-  .senti-layout { grid-template-columns: 1fr; }
+  .senti-layout, .term-cols { grid-template-columns: 1fr; }
   .form-grid, .email-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 600px) {
@@ -540,6 +553,16 @@ select {
           <div class="net-leg-item">· 그 단어가 나온 게시글 기준, 한쪽으로 치우칠수록 진함</div>
         </div>
         <div id="netTooltip" class="net-tooltip"></div>
+      </div>
+    </div>
+
+    <div class="panel span2">
+      <div class="panel-hdr">
+        <div class="panel-title"><div class="ptdot" style="background:var(--amber)"></div>감정 표현 · 연관 키워드</div>
+        <span id="termBadge" style="font-family:'IBM Plex Mono',monospace;font-size:11px;color:var(--text3)"></span>
+      </div>
+      <div class="panel-body" id="termBody">
+        <div class="empty"><div class="empty-icon">🔤</div><div class="empty-t">감정 표현 분석 대기 중</div></div>
       </div>
     </div>
 
@@ -777,6 +800,7 @@ function renderAll(d) {
   renderFreq(d.frequency || []);
   renderSenti(d.sentiment || {});
   renderNet(d.network || {});
+  renderTerms((d.sentiment || {}).terms || {});
   renderArticles((d.sentiment || {}).articles || []);
 }
 
@@ -916,6 +940,28 @@ function evChips(ev) {
     const mark = (e.note.includes('반전') ? '<i>↺반전</i>' : '') + (e.note.includes('강조') ? '<i>↑강조</i>' : '');
     return `<span class="ev-chip ${e.score > 0 ? 'pos' : 'neg'}" title="${esc(e.note)}">${esc(e.term)} <b>${fmtScore(e.score)}</b>${mark}</span>`;
   }).join('');
+}
+
+// ── 감정 표현별 빈도 + 연관 키워드 ─────────────────────────────────────────
+function renderTerms(t) {
+  const body = document.getElementById('termBody');
+  const pos = t.positive || [], neg = t.negative || [];
+  document.getElementById('termBadge').textContent = `긍정 ${pos.length} · 부정 ${neg.length}개 표현`;
+  if (!pos.length && !neg.length) { body.innerHTML = '<div class="empty"><div class="empty-t">감정 표현 없음</div></div>'; return; }
+  const col = (list, color, title) => `<div>
+    <div class="senti-sec-title"><span style="color:${color}">●</span> ${title}</div>
+    ${list.length ? list.map(x => `<details class="term-row">
+      <summary><span class="term-name" title="${esc(x.term)}">${esc(x.term)}</span>
+        <div class="term-bar"><div style="width:${x.share}%;background:${color}"></div></div>
+        <span class="term-num">${x.count}건 · ${x.share}%</span></summary>
+      <div class="term-rel">${x.related.length ? x.related.map(r => `<div class="term-rel-row">
+        <span>${esc(r.word)}</span><div class="term-bar"><div style="width:${r.share}%;background:${hexAlpha(color, .5)}"></div></div>
+        <span class="term-num">${r.count}건 · ${r.share}%</span></div>`).join('') : '<span class="ev-none">연관 키워드 없음</span>'}</div>
+    </details>`).join('') : '<div class="ev-none">해당 표현 없음</div>'}</div>`;
+  const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  body.innerHTML = `<div class="term-cols">${col(pos, css('--green'), '긍정 표현')}${col(neg, css('--red'), '부정 표현')}</div>
+  <div class="senti-howto"><b>%</b> = 그 표현이 나온 글 수 ÷ 같은 쪽(긍정/부정) 표현 전체 등장 수. 표현을 누르면 연관 키워드가 펼쳐지고,
+    연관 키워드 <b>%</b> = 그 표현이 나온 글 중 해당 명사도 나온 글의 비율. '(부정됨)'은 '좋지 않다'처럼 부정어로 뒤집힌 경우입니다.</div>`;
 }
 
 // ── NETWORK (D3) ──────────────────────────────────────────────────────────

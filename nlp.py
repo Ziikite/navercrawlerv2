@@ -316,8 +316,37 @@ def sentiment_analysis(items: list[dict], query: str = "") -> dict:
         "top_negative": [r for r in sorted_all[::-1] if r["score"] < 0][:5],
         "excluded_terms": sorted(exclude),
         "timeline": _sentiment_timeline(records),
+        "terms": _term_analysis(items, records, exclude),
         "articles": records,   # ← 게시글별 감정 점수 전체
     }
+
+
+def _term_analysis(items: list[dict], records: list[dict], exclude: frozenset,
+                   top_n: int = 20, top_rel: int = 10) -> dict:
+    """감정 표현별 등장 수·비중 + 그 표현이 나온 글의 연관 명사(표현 등장 글 대비 %)."""
+    docs: dict[tuple[str, str], list[set[str]]] = defaultdict(list)
+    for item, rec in zip(items, records):
+        nouns = None
+        for e in rec["evidence"]:
+            pol = "positive" if e["score"] > 0 else "negative"
+            # 부정어로 뒤집힌 표현은 원래 단어와 구분 ('좋다'가 '좋지 않다'로 쓰인 경우)
+            term = e["term"] + (" (부정됨)" if "반전" in e["note"] else "")
+            if nouns is None:
+                text = item.get("title", "") + " " + item.get("description", "")
+                nouns = {n for n in extract_nouns(text) if n not in exclude}
+            docs[(pol, term)].append(nouns)
+    out: dict[str, list[dict]] = {"positive": [], "negative": []}
+    for pol in out:
+        terms = {t: d for (p, t), d in docs.items() if p == pol}
+        total = sum(len(d) for d in terms.values())
+        for t, d in sorted(terms.items(), key=lambda x: -len(x[1]))[:top_n]:
+            rel = Counter(n for s in d for n in s if n not in t)
+            out[pol].append({
+                "term": t, "count": len(d), "share": round(len(d) / total * 100, 1),
+                "related": [{"word": w, "count": c, "share": round(c / len(d) * 100, 1)}
+                            for w, c in rel.most_common(top_rel)],
+            })
+    return out
 
 
 def _sentiment_timeline(records: list[dict]) -> list[dict]:

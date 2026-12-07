@@ -720,6 +720,7 @@ async function pollStatus() {
     const m = d.model || {};
     setBadge('badgeModel', m.ready, m.error && `AI 모델 ${m.error}`, 'AI 모델');
     if (m.error) document.getElementById('badgeModel').className = 'nlp-badge';  // 미설치는 오류가 아니라 선택 사항
+    if (m.ready && m.name) document.getElementById('badgeModel').title = '사용 중인 모델: ' + m.name;
     if (d.konlpy?.ready && sl?.loaded && (m.ready || m.error)) return;
     setTimeout(pollStatus, 3000);
   } catch {

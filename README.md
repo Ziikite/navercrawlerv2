@@ -115,6 +115,8 @@ pip3 install -r requirements.txt
 
 > ⚠️ `pip3: command not found` 오류가 나면 `pip install -r requirements.txt` 로 시도해 보세요.
 
+> 💡 감정 단어 없는 글까지 AI로 판정하려면 `pip3 install -r requirements-model.txt`도 실행하세요 (선택, 약 1GB). → [AI 감정 모델](#ai-감정-모델-선택)
+
 ---
 
 ### Step 4. 서버 실행
@@ -240,6 +242,8 @@ pip install -r requirements.txt
 
 설치 중에 여러 줄이 출력되는 것은 정상입니다. 끝날 때까지 기다려 주세요.  
 처음 설치 시 `kiwipiepy` 모델 파일(약 50MB) 다운로드로 1~2분 소요될 수 있습니다.
+
+> 💡 감정 단어 없는 글까지 AI로 판정하려면 `pip install -r requirements-model.txt`도 실행하세요 (선택, 약 1GB). → [AI 감정 모델](#ai-감정-모델-선택)
 
 ---
 
@@ -385,36 +389,85 @@ Python을 재설치하면서 반드시 해당 옵션을 체크하세요.
 | `custom_senti.txt` | 보완 사전. 위 두 사전보다 우선. 0점으로 적으면 그 단어를 채점에서 뺌 |
 | `context_rules.txt` | 맥락 규칙. "엔화 급락"처럼 대상에 따라 뜻이 바뀌는 표현을 해외여행 이용자 기준으로 채점 (엔화 급락 = +2, 수수료 인상 = −1) |
 
-### 문장 감정 모델 (선택)
+### AI 감정 모델 (선택)
 
-"충전이 안 돼서 당황했어요"처럼 감정 사전에 있는 단어 없이 불만을 말하는 글은 사전 방식으로는 0점(중립)이 됩니다.
-문장 감정 모델을 설치하면 **사전 점수가 0인 글만** 모델([KcBERT 감정 분류](https://huggingface.co/alsgyu/sentiment-analysis-fine-tuned-model))이 긍정/부정/중립을 판정합니다.
-사전 점수가 있는 글은 그대로 두고, 모델 판정과 다르면 게시글 표에 **판정 갈림**으로 표시합니다.
+감정 사전은 '좋다', '불편하다'처럼 사전에 있는 단어로 점수를 매깁니다. 그래서 "충전이 안 돼서 공항에서 당황했어요"처럼 감정 단어 없이 불만을 말하는 글은 0점(중립)이 됩니다.
+AI 감정 모델을 설치하면 이런 글도 문장 전체를 읽고 판정합니다. **설치하지 않아도 분석기는 그대로 동작하며**, 감정 사전만으로 판정합니다.
+
+#### 무엇이 달라지나요?
+
+| 모델 | 하는 일 | 화면에서 보이는 곳 |
+|---|---|---|
+| [KcBERT 감정 분류](https://huggingface.co/alsgyu/sentiment-analysis-fine-tuned-model) | 사전 점수가 0인 글의 **긍정·부정·중립**을 판정 | 게시글 표의 `AI 모델 84%` 표시, 필터 'AI 모델 판정' |
+| KoBERT 7감정 (이 저장소에서 직접 학습) | 모델이 긍정·부정으로 본 글에 **감정 이름**을 붙임 (공포·놀람·분노·슬픔·중립·행복·혐오 중 하나) | `AI 모델 · 분노 84%`처럼 이름이 함께 표시 |
+
+- 사전 점수가 있는 글은 사전 판정을 그대로 씁니다. 모델 판정과 다르면 게시글 표에 **판정 갈림**으로 표시합니다(필터 '판정 갈림').
+- 중립으로 판정된 글에는 감정 이름을 붙이지 않습니다.
+
+#### 설치 방법 (최초 1회)
+
+기본 패키지(Step 3)를 설치한 뒤, 같은 폴더에서 아래 명령을 한 번 더 실행합니다.
 
 ```bash
-pip install -r requirements-model.txt   # 약 1GB, 처음 서버를 켤 때 모델(약 400MB)을 내려받음
+pip3 install -r requirements-model.txt     # Windows는 pip install -r requirements-model.txt
 ```
 
-- 설치하지 않으면 상단 배지에 `AI 모델 미설치`가 뜨고, 사전 방식으로만 동작합니다.
-- 끄려면 서버 실행 전에 `SENTI_MODEL=off`를 설정합니다.
+- 설치 용량은 약 1GB이고, 몇 분 걸립니다.
+- **처음 서버를 켤 때** 모델 두 개를 자동으로 내려받습니다. 두 번째부터는 받지 않습니다.
+  - KcBERT 약 400MB: Hugging Face에서 받음
+  - KoBERT 약 340MB: 이 저장소의 [GitHub 릴리스](https://github.com/Ziikite/navercrawlerv2/releases/tag/kobert-emotion-v1)에서 받아 `models/kobert-emotion/`에 저장
 - 인텔 Mac은 torch가 2.2까지만 설치되므로 `requirements-model.txt`의 버전 제한(transformers 4.50 미만, numpy 2 미만)을 그대로 쓰세요.
 
-#### KoBERT 7감정 모델 직접 학습하기 (선택)
+#### 제대로 켜졌는지 확인하기
 
-[KoBERT를 활용한 감정분류 모델 구현](https://bbarry-lee.github.io/ai-tech/KoBERT%EB%A5%BC-%ED%99%9C%EC%9A%A9%ED%95%9C-%EA%B0%90%EC%A0%95%EB%B6%84%EB%A5%98-%EB%AA%A8%EB%8D%B8-%EA%B5%AC%ED%98%84.html)과 같은 방법으로
-AI 허브 **감정 분류를 위한 대화 음성 데이터셋**의 **CSV 파일**(발화문·상황 열)을 학습합니다. 음성(wav) 파일은 필요 없습니다.
+서버를 켜고 대시보드 위쪽의 **AI 모델** 배지를 봅니다. 처음 한 번은 모델을 받느라 1~3분 동안 `AI 모델 로딩...`으로 보입니다.
 
-```bash
-python train_kobert.py 데이터폴더/*.csv        # 결과: models/kobert-emotion/ (약 370MB)
-```
+| 배지 | 뜻 |
+|---|---|
+| `✓ AI 모델` | 사용 중. 배지에 마우스를 올리면 모델 이름이 보입니다. `… + 감정 KoBERT 7감정 (직접 학습)`까지 보이면 두 모델 모두 사용 중 |
+| `✓ AI 모델`인데 이름에 `+ 감정`이 없음 | KoBERT를 받지 못함. 서버 터미널의 `감정 모델 로드 실패:` 메시지를 확인하세요 (보통 인터넷 연결 문제, 서버를 다시 켜면 다시 받음) |
+| `AI 모델 미설치` | `requirements-model.txt`를 설치하지 않음. 사전 방식으로만 동작 |
+| `AI 모델 꺼짐` | `SENTI_MODEL=off`로 꺼 둠 |
 
-- 감정 7가지(공포·놀람·분노·슬픔·중립·행복·혐오)를 배웁니다. AI 허브 CSV 3개(`4차_14606.csv`, `5차_10011.csv`, `5차년도_2차_19374.csv`)가 모두 필요합니다. 행복·놀람·중립은 세 번째 파일에만 있습니다.
-- 학습해 둔 모델은 [GitHub 릴리스](https://github.com/Ziikite/navercrawlerv2/releases/tag/kobert-emotion-v1)에 있어서, `models/kobert-emotion`이 없으면 서버를 처음 켤 때 자동으로 받습니다(약 340MB, AI 모델 패키지를 설치한 경우만). **긍정·부정 판정은 KcBERT가 그대로 하고**, KoBERT는 모델이 긍정·부정으로 판정한 글에 감정 이름(예: 부정·분노)만 붙입니다.
-  - 이유: 2026-12-07 학습본은 시험 정확도 91.6%였지만, 카페 글 24문장 점검에서 질문·정보 글을 거의 다 '행복'으로 봐 KoBERT 단독 14/24, KcBERT 19/24였습니다.
-  - 감정 모델 경로는 `EMOTION_MODEL`로 바꾸고, `EMOTION_MODEL=off`로 끕니다. KoBERT로 극성까지 판정하려면 `SENTI_MODEL=models/kobert-emotion`.
-- CPU에서는 오래 걸립니다(인텔 i9 기준 약 2시간 반). GPU가 있는 Google Colab(T4)에서는 약 25분입니다.
-  Colab은 `colab_train_kobert.ipynb`를 [colab.research.google.com](https://colab.research.google.com) → 파일 → 노트 업로드로 열고 위에서부터 실행하면 됩니다.
-- 학습 데이터(대화 음성 전사문)와 카페 글은 말투가 달라서, 블로그의 시험 정확도(약 92%)가 카페 글에서도 그대로 나온다는 보장은 없습니다.
+> Docker로 실행하면 AI 모델 패키지가 들어 있지 않아 `AI 모델 미설치`로 보이고, 사전 방식으로만 동작합니다.
+
+#### 설정 (환경 변수)
+
+서버 실행 명령 앞에 붙입니다. 예: `EMOTION_MODEL=off python3 main.py` (Windows: `set EMOTION_MODEL=off` 후 `python main.py`)
+
+| 설정 | 기본값 | 바꾸면 |
+|---|---|---|
+| `SENTI_MODEL` | `alsgyu/sentiment-analysis-fine-tuned-model` | `off`: AI 모델 전체 끔. `models/kobert-emotion`: KoBERT로 긍정·부정까지 판정 (권장하지 않음, 아래 정확도 참고) |
+| `EMOTION_MODEL` | `models/kobert-emotion` | `off`: 감정 이름만 끔 (KoBERT를 내려받지 않음) |
+
+#### 정확도
+
+해외결제 카페 글 형태의 문장 24개(정답은 여행자 입장에서 직접 붙임)로 분석기 판정을 점검한 결과입니다 (2026-12-07).
+
+| 방식 | 맞힌 문장 |
+|---|---|
+| 감정 사전 + KcBERT (기본) | 19 / 24 |
+| 감정 사전 + KoBERT | 14 / 24 |
+
+KoBERT는 학습 데이터 시험에서는 91.6%를 맞혔지만, 학습 데이터가 말로 한 대화라서 "한도가 얼마인가요", "일정 공유합니다" 같은 질문·정보 글을 거의 다 '행복'으로 봤습니다. 그래서 긍정·부정 판정은 KcBERT에 맡기고 KoBERT는 감정 이름에만 씁니다.
+기본 방식도 틀리는 경우가 있습니다: 사실만 적은 글("체크카드 발급 받았습니다")을 긍정으로, 다른 분야 뉴스("코스피 급락")를 부정으로, "좋은 줄 알았는데 별로네요" 같은 반전 문장을 긍정으로 봅니다.
+
+#### KoBERT 7감정 모델 직접 학습하기 (선택, 개발자용)
+
+릴리스에 올린 모델을 쓰면 이 과정은 필요 없습니다. 모델을 다시 만들고 싶을 때만 따라 하세요.
+방법은 [KoBERT를 활용한 감정분류 모델 구현](https://bbarry-lee.github.io/ai-tech/KoBERT%EB%A5%BC-%ED%99%9C%EC%9A%A9%ED%95%9C-%EA%B0%90%EC%A0%95%EB%B6%84%EB%A5%98-%EB%AA%A8%EB%8D%B8-%EA%B5%AC%ED%98%84.html)과 같습니다 (skt/kobert-base-v1, 문장 길이 64, 배치 64, 5회 반복, 학습률 5e-5, 8:2 분할).
+
+1. [AI 허브](https://aihub.or.kr)에서 **감정 분류를 위한 대화 음성 데이터셋**의 CSV 3개를 받습니다. 음성(wav) 파일은 필요 없습니다.
+   - `4차_14606.csv`, `5차_10011.csv`, `5차년도_2차_19374.csv`
+   - 세 파일이 모두 있어야 합니다. 행복·놀람·중립 문장은 세 번째 파일에만 있습니다.
+2. 학습합니다. **GPU가 있는 Google Colab을 권합니다**(T4 GPU로 약 25분, 인텔 Mac CPU로는 약 2시간 반).
+   - **Colab:** [colab.research.google.com](https://colab.research.google.com) → 파일 → 노트 업로드 → `colab_train_kobert.ipynb` → 런타임 → 런타임 유형 변경 → **T4 GPU** → 위 칸부터 차례로 실행. 세 번째 칸에서 CSV 3개를 올리고, 마지막 칸이 `kobert-emotion.zip`을 내려받아 줍니다.
+     - 학습 칸에 `epoch 1 50/464 … (0분)` 같은 줄이 1~2분 안에 나오면 GPU로 잘 돌고 있는 것입니다.
+   - **내 컴퓨터:** `python3 train_kobert.py CSV폴더/*.csv` → 결과가 `models/kobert-emotion/`에 저장됩니다.
+3. Colab에서 받은 zip은 `models/` 폴더에 풀어 `models/kobert-emotion/config.json`이 있게 만듭니다. 서버를 다시 켜면 이 모델을 씁니다.
+4. 학습 결과는 `models/kobert-emotion/metrics.json`에서 볼 수 있습니다 (회차별 학습·시험 정확도).
+
+참고: SKT 공식 KoBERT 토크나이저를 transformers 기본 방식으로 불러오면 한글이 자모로 쪼개져 대부분 `[UNK]`가 됩니다. `kobert_tok.py`가 이 문제를 고친 토크나이저입니다.
 
 ### 연관어 네트워크란?
 
@@ -488,8 +541,17 @@ navercrawlerv3/
 ├── naver.py             # 네이버 API 클라이언트
 ├── nlp.py               # 형태소 분석 + 감정 분석 로직
 ├── requirements.txt     # Python 패키지 목록
-├── data/                # KNU SentiLex 사전 (첫 실행 시 자동 생성)
-│   └── SentiWord_Dict.txt
+├── requirements-model.txt  # (선택) AI 감정 모델용 패키지
+├── kobert_tok.py        # KoBERT 토크나이저 (한글 자모 분해 문제 수정)
+├── train_kobert.py      # (선택) KoBERT 7감정 모델 학습
+├── colab_train_kobert.ipynb  # (선택) Colab GPU 학습 노트북
+├── data/
+│   ├── SentiWord_Dict.txt   # KNU 감성 사전 (첫 실행 시 자동으로 받음)
+│   ├── kosac_senti.txt      # KOSAC 보충 단어
+│   ├── custom_senti.txt     # 보완 사전
+│   └── context_rules.txt    # 맥락 규칙 (엔화 급락 = 긍정 등)
+├── models/              # AI 모델 (첫 실행 시 GitHub 릴리스에서 자동으로 받음, 저장소에는 없음)
+│   └── kobert-emotion/
 └── frontend/
     └── index.html       # 대시보드 UI
 ```

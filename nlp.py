@@ -113,7 +113,6 @@ def init_model():
             return
         try:
             _models["senti"] = _load_model(SENTI_MODEL)
-            _model_ready, _model_error = True, None
         except Exception as exc:
             _model_error = str(exc)[:80]
             return
@@ -124,6 +123,7 @@ def init_model():
                 _models["emotion"] = _load_model(EMOTION_MODEL)
             except Exception as exc:   # 감정 이름은 덤이라 실패해도 극성 판정은 계속
                 print("감정 모델 로드 실패:", exc)
+        _model_ready, _model_error = True, None   # 감정 모델까지 시도한 뒤에 준비 완료 (화면 배지에 최종 이름이 보이도록)
 
 
 def _short(path: str) -> str:

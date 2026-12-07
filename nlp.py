@@ -41,77 +41,107 @@ def okt_status() -> dict:
 
 # ── 문장 감정 모델 (선택: torch·transformers가 설치돼 있을 때만) ───────────
 # 사전 점수가 0인 글(감정 단어 없이 "충전이 안 돼요" 같은 글)만 이 모델로 판정한다.
-# train_kobert.py로 학습한 KoBERT 7감정 모델이 있으면 그것을, 없으면 공개 KcBERT 3분류 모델을 쓴다
+# 긍정·부정은 KcBERT 3분류(SENTI_MODEL), 감정 이름은 train_kobert.py로 학습한 KoBERT 7감정(EMOTION_MODEL)이 맡는다.
+# KoBERT를 극성 판정에 쓰지 않는 이유: 카페 글 24문장 점검에서 질문·정보 글을 거의 다 '행복'으로 봐 14/24 (KcBERT 19/24)
 _LOCAL_MODEL = os.path.join(os.path.dirname(__file__), "models", "kobert-emotion")
-SENTI_MODEL = os.environ.get("SENTI_MODEL") or (
-    _LOCAL_MODEL if os.path.exists(os.path.join(_LOCAL_MODEL, "config.json"))
-    else "alsgyu/sentiment-analysis-fine-tuned-model")
+SENTI_MODEL = os.environ.get("SENTI_MODEL", "alsgyu/sentiment-analysis-fine-tuned-model")
+EMOTION_MODEL = os.environ.get("EMOTION_MODEL") or (
+    _LOCAL_MODEL if os.path.exists(os.path.join(_LOCAL_MODEL, "config.json")) else "off")
 # shortcut: alsgyu 모델은 카드에 라벨 순서가 없어 점검 문장 24개로 추정(부정·중립·긍정), 다른 모델로 바꾸면 다시 확인
 _GENERIC_LABELS = ("negative", "neutral", "positive")
 # 7감정(AI 허브 대화 음성 데이터셋) → 긍정/부정/중립. 놀람은 좋고 나쁨이 갈리지 않아 중립
 _EMOTION_POLARITY = {"행복": "positive", "중립": "neutral", "놀람": "neutral",
                      "공포": "negative", "분노": "negative", "슬픔": "negative", "혐오": "negative"}
-_model_labels: list[tuple[str, Optional[str]]] = []  # 출력 위치별 (극성, 감정 이름)
-_model = None
-_model_tok = None
+_models: dict[str, tuple] = {}   # "senti"/"emotion" → (토크나이저, 모델, [(극성, 감정 이름)])
 _model_ready = False
 _model_error: Optional[str] = None
-
-
 _model_lock = threading.Lock()
 
 
+def _off(path: str) -> bool:
+    return path.lower() in ("", "off", "none")
+
+
+def _load_model(path: str) -> tuple:
+    from transformers import AutoModelForSequenceClassification, AutoTokenizer
+    if os.path.exists(os.path.join(path, "spiece.model")):   # KoBERT(SentencePiece)
+        from kobert_tok import KoBERTTokenizer
+        tok = KoBERTTokenizer.from_pretrained(path)
+    else:
+        tok = AutoTokenizer.from_pretrained(path)
+    model = AutoModelForSequenceClassification.from_pretrained(path).eval()
+    names = [model.config.id2label[i] for i in range(model.config.num_labels)]
+    labels = ([(_EMOTION_POLARITY[n], n) for n in names] if all(n in _EMOTION_POLARITY for n in names)
+              else [(p, None) for p in _GENERIC_LABELS])
+    return tok, model, labels
+
+
 def init_model():
-    global _model, _model_tok, _model_ready, _model_error
+    global _model_ready, _model_error
     with _model_lock:
         if _model_ready:
             return
-        if SENTI_MODEL.lower() in ("", "off", "none"):
+        if _off(SENTI_MODEL):
             _model_error = "꺼짐"
             return
         try:
             import torch  # noqa: F401  설치 여부 확인
-            from transformers import AutoModelForSequenceClassification, AutoTokenizer
+            import transformers  # noqa: F401
         except ModuleNotFoundError:
             _model_error = "미설치"
             return
         try:
-            if os.path.exists(os.path.join(SENTI_MODEL, "spiece.model")):   # KoBERT(SentencePiece)
-                from kobert_tok import KoBERTTokenizer
-                _model_tok = KoBERTTokenizer.from_pretrained(SENTI_MODEL)
-            else:
-                _model_tok = AutoTokenizer.from_pretrained(SENTI_MODEL)
-            _model = AutoModelForSequenceClassification.from_pretrained(SENTI_MODEL).eval()
-            names = [_model.config.id2label[i] for i in range(_model.config.num_labels)]
-            _model_labels[:] = ([(_EMOTION_POLARITY[n], n) for n in names]
-                                if all(n in _EMOTION_POLARITY for n in names)
-                                else [(p, None) for p in _GENERIC_LABELS])
+            _models["senti"] = _load_model(SENTI_MODEL)
             _model_ready, _model_error = True, None
         except Exception as exc:
             _model_error = str(exc)[:80]
+            return
+        if not _off(EMOTION_MODEL):
+            try:
+                _models["emotion"] = _load_model(EMOTION_MODEL)
+            except Exception as exc:   # 감정 이름은 덤이라 실패해도 극성 판정은 계속
+                print("감정 모델 로드 실패:", exc)
+
+
+def _short(path: str) -> str:
+    return "KoBERT 7감정 (직접 학습)" if path == _LOCAL_MODEL else path.rsplit("/", 1)[-1]
 
 
 def model_status() -> dict:
-    name = "KoBERT 7감정 (직접 학습)" if SENTI_MODEL == _LOCAL_MODEL else SENTI_MODEL
+    name = _short(SENTI_MODEL) + (" + 감정 " + _short(EMOTION_MODEL) if "emotion" in _models else "")
     return {"ready": _model_ready, "error": _model_error, "name": name}
 
 
-def _model_predict(texts: list[str], batch: int = 32) -> Optional[list[tuple[str, float, Optional[str]]]]:
-    """(극성, 극성 확률, 가장 강한 감정 이름). 극성 확률은 같은 극성 감정들의 확률 합."""
-    if not _model_ready or not texts:
-        return None
+def _run(key: str, texts: list[str], batch: int) -> list[list[float]]:
     import torch
-    out: list[tuple[str, float, Optional[str]]] = []
+    tok, model, _ = _models[key]
+    probs = []
     with torch.no_grad():
         for i in range(0, len(texts), batch):
-            enc = _model_tok(texts[i:i + batch], padding=True, truncation=True,
-                             max_length=128, return_tensors="pt")
-            for p in _model(**enc).logits.softmax(-1):
-                by_pol: dict[str, float] = defaultdict(float)
-                for (pol, _), v in zip(_model_labels, p.tolist()):
-                    by_pol[pol] += v
-                pol = max(by_pol, key=by_pol.get)
-                out.append((pol, round(by_pol[pol], 2), _model_labels[int(p.argmax())][1]))
+            enc = tok(texts[i:i + batch], padding=True, truncation=True, max_length=128, return_tensors="pt")
+            probs += model(**enc).logits.softmax(-1).tolist()
+    return probs
+
+
+def _model_predict(texts: list[str], batch: int = 32) -> Optional[list[tuple[str, float, Optional[str]]]]:
+    """(극성, 극성 확률, 감정 이름). 극성 확률은 같은 극성 감정들의 확률 합.
+    감정 이름은 감정 모델에서 극성이 같은 감정 중 가장 높은 것 (극성과 어긋난 감정은 보여주지 않음)."""
+    if not _model_ready or not texts:
+        return None
+    labels = _models["senti"][2]
+    emo = _models.get("emotion")
+    emo_probs = _run("emotion", texts, batch) if emo else None
+    out: list[tuple[str, float, Optional[str]]] = []
+    for j, p in enumerate(_run("senti", texts, batch)):
+        by_pol: dict[str, float] = defaultdict(float)
+        for (pol, _), v in zip(labels, p):
+            by_pol[pol] += v
+        pol = max(by_pol, key=by_pol.get)
+        name = labels[max(range(len(p)), key=p.__getitem__)][1]
+        if emo_probs:   # 중립 글에 '놀람'처럼 붙으면 오해를 사서 긍정·부정 글에만 감정 이름을 붙인다
+            same = [(v, n) for (ep, n), v in zip(emo[2], emo_probs[j]) if ep == pol]
+            name = max(same)[1] if same and pol != "neutral" else None
+        out.append((pol, round(by_pol[pol], 2), name))
     return out
 
 
@@ -447,7 +477,7 @@ def sentiment_analysis(items: list[dict], query: str = "") -> dict:
         "top_positive": [r for r in sorted_all if r["score"] > 0][:5],
         "top_negative": [r for r in sorted_all[::-1] if r["score"] < 0][:5],
         "excluded_terms": sorted(exclude),
-        "model": {"name": SENTI_MODEL, "used": preds is not None,
+        "model": {"name": model_status()["name"], "used": preds is not None,
                   "decided": sum(1 for r in records if r["label_source"] == "AI 모델"),
                   "disagree": sum(1 for r in records if r["disagree"])},
         "timeline": _sentiment_timeline(records),

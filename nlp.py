@@ -45,8 +45,9 @@ def okt_status() -> dict:
 # KoBERT를 극성 판정에 쓰지 않는 이유: 카페 글 24문장 점검에서 질문·정보 글을 거의 다 '행복'으로 봐 14/24 (KcBERT 19/24)
 _LOCAL_MODEL = os.path.join(os.path.dirname(__file__), "models", "kobert-emotion")
 SENTI_MODEL = os.environ.get("SENTI_MODEL", "alsgyu/sentiment-analysis-fine-tuned-model")
-EMOTION_MODEL = os.environ.get("EMOTION_MODEL") or (
-    _LOCAL_MODEL if os.path.exists(os.path.join(_LOCAL_MODEL, "config.json")) else "off")
+EMOTION_MODEL = os.environ.get("EMOTION_MODEL") or _LOCAL_MODEL
+# 모델 파일(350MB)은 저장소에 못 넣어 GitHub 릴리스에 두고, 없으면 처음 켤 때 받는다
+EMOTION_MODEL_URL = "https://github.com/Ziikite/navercrawlerv2/releases/download/kobert-emotion-v1/kobert-emotion.zip"
 # shortcut: alsgyu 모델은 카드에 라벨 순서가 없어 점검 문장 24개로 추정(부정·중립·긍정), 다른 모델로 바꾸면 다시 확인
 _GENERIC_LABELS = ("negative", "neutral", "positive")
 # 7감정(AI 허브 대화 음성 데이터셋) → 긍정/부정/중립. 놀람은 좋고 나쁨이 갈리지 않아 중립
@@ -76,6 +77,26 @@ def _load_model(path: str) -> tuple:
     return tok, model, labels
 
 
+def _download_emotion_model():
+    import tempfile
+    import urllib.request
+    import zipfile
+    root = os.path.dirname(_LOCAL_MODEL)
+    os.makedirs(root, exist_ok=True)
+    print("KoBERT 감정 모델 내려받는 중 (약 340MB, 처음 한 번만)…", flush=True)
+    with tempfile.NamedTemporaryFile(suffix=".zip", dir=root, delete=False) as f:
+        tmp = f.name
+    try:
+        urllib.request.urlretrieve(EMOTION_MODEL_URL, tmp)
+        with zipfile.ZipFile(tmp) as z:
+            names = z.namelist()
+            if not all(n.startswith("kobert-emotion/") and ".." not in n for n in names):
+                raise ValueError("예상과 다른 압축 파일")
+            z.extractall(root)
+    finally:
+        os.remove(tmp)
+
+
 def init_model():
     global _model_ready, _model_error
     with _model_lock:
@@ -98,6 +119,8 @@ def init_model():
             return
         if not _off(EMOTION_MODEL):
             try:
+                if EMOTION_MODEL == _LOCAL_MODEL and not os.path.exists(os.path.join(_LOCAL_MODEL, "config.json")):
+                    _download_emotion_model()
                 _models["emotion"] = _load_model(EMOTION_MODEL)
             except Exception as exc:   # 감정 이름은 덤이라 실패해도 극성 판정은 계속
                 print("감정 모델 로드 실패:", exc)

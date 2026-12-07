@@ -409,7 +409,7 @@ python train_kobert.py 데이터폴더/*.csv        # 결과: models/kobert-emot
 ```
 
 - 감정 7가지(공포·놀람·분노·슬픔·중립·행복·혐오)를 배웁니다. AI 허브 CSV 3개(`4차_14606.csv`, `5차_10011.csv`, `5차년도_2차_19374.csv`)가 모두 필요합니다. 행복·놀람·중립은 세 번째 파일에만 있습니다.
-- `models/kobert-emotion`이 있으면 서버를 켤 때 자동으로 불러옵니다. **긍정·부정 판정은 KcBERT가 그대로 하고**, KoBERT는 모델이 긍정·부정으로 판정한 글에 감정 이름(예: 부정·분노)만 붙입니다.
+- 학습해 둔 모델은 [GitHub 릴리스](https://github.com/Ziikite/navercrawlerv2/releases/tag/kobert-emotion-v1)에 있어서, `models/kobert-emotion`이 없으면 서버를 처음 켤 때 자동으로 받습니다(약 340MB, AI 모델 패키지를 설치한 경우만). **긍정·부정 판정은 KcBERT가 그대로 하고**, KoBERT는 모델이 긍정·부정으로 판정한 글에 감정 이름(예: 부정·분노)만 붙입니다.
   - 이유: 2026-12-07 학습본은 시험 정확도 91.6%였지만, 카페 글 24문장 점검에서 질문·정보 글을 거의 다 '행복'으로 봐 KoBERT 단독 14/24, KcBERT 19/24였습니다.
   - 감정 모델 경로는 `EMOTION_MODEL`로 바꾸고, `EMOTION_MODEL=off`로 끕니다. KoBERT로 극성까지 판정하려면 `SENTI_MODEL=models/kobert-emotion`.
 - CPU에서는 오래 걸립니다(인텔 i9 기준 약 2시간 반). GPU가 있는 Google Colab(T4)에서는 약 25분입니다.

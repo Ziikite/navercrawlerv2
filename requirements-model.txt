@@ -1,0 +1,9 @@
+# 선택: 문장 감정 모델로 '감정 단어 없는 글'까지 판정하려면 추가 설치 (약 1GB)
+# pip install -r requirements.txt -r requirements-model.txt
+# 끄려면 실행 전에 SENTI_MODEL=off
+torch>=2.2
+transformers>=4.40,<4.50
+numpy<2
+protobuf
+# KoBERT 토크나이저용. 0.2.1은 인텔 Mac용 설치 파일이 없어 빌드 실패하므로 0.2.0으로 고정
+sentencepiece==0.2.0

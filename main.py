@@ -20,7 +20,7 @@ from pydantic import BaseModel
 
 from naver import fetch_all, search_once
 from nlp import (
-    freq_analysis, init_okt, load_senti,
+    freq_analysis, init_model, init_okt, load_senti, model_status,
     network_analysis, okt_status,
     sentiment_analysis, senti_status,
 )
@@ -33,6 +33,7 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], all
 async def startup():
     loop = asyncio.get_event_loop()
     loop.run_in_executor(None, init_okt)
+    loop.run_in_executor(None, init_model)   # 처음엔 모델 내려받기(약 400MB)로 몇 분 걸림
     try:
         await load_senti()
     except Exception as exc:
@@ -75,7 +76,7 @@ class EmailReq(BaseModel):
 
 @app.get("/api/status")
 async def api_status():
-    return {"konlpy": okt_status(), "sentilex": senti_status()}
+    return {"konlpy": okt_status(), "sentilex": senti_status(), "model": model_status()}
 
 
 @app.post("/api/latest")

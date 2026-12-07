@@ -436,6 +436,7 @@ select {
   <div class="hdr-right">
     <div class="nlp-badge wait" id="badgeKonlpy">KoNLPy ···</div>
     <div class="nlp-badge wait" id="badgeSenti">SentiLex ···</div>
+    <div class="nlp-badge wait" id="badgeModel" title="사전 점수가 0인 글을 판정하는 문장 감정 모델 (선택 설치)">AI 모델 ···</div>
     <div id="clock">--:--:--</div>
     <span class="theme-icon" id="themeIcon" onclick="toggleTheme()" title="라이트/다크 전환">☀️</span>
     <button class="theme-toggle" id="themeToggle" onclick="toggleTheme()" aria-label="테마 전환"></button>
@@ -581,6 +582,8 @@ select {
           <option value="positive">긍정만</option>
           <option value="negative">부정만</option>
           <option value="neutral">중립만</option>
+          <option value="model">AI 모델 판정</option>
+          <option value="disagree">판정 갈림</option>
         </select>
         <span id="artSentiBadge" style="font-family:'IBM Plex Mono',monospace;font-size:11px;color:var(--text3)"></span>
       </div>
@@ -714,7 +717,10 @@ async function pollStatus() {
     setBadge('badgeKonlpy', d.konlpy?.ready,   d.konlpy?.error,   'KoNLPy');
     const sl = d.sentilex;
     setBadge('badgeSenti', sl?.loaded, sl?.error, sl?.loaded ? `SentiLex (${(sl.size||0).toLocaleString()}개)` : 'SentiLex');
-    if (d.konlpy?.ready && sl?.loaded) return;
+    const m = d.model || {};
+    setBadge('badgeModel', m.ready, m.error && `AI 모델 ${m.error}`, 'AI 모델');
+    if (m.error) document.getElementById('badgeModel').className = 'nlp-badge';  // 미설치는 오류가 아니라 선택 사항
+    if (d.konlpy?.ready && sl?.loaded && (m.ready || m.error)) return;
     setTimeout(pollStatus, 3000);
   } catch {
     setBadge('badgeKonlpy', false, '서버 오프라인', 'KoNLPy');
@@ -896,8 +902,10 @@ function renderSenti(s) {
   <div class="senti-howto">
     <b>점수 계산</b> = 글(제목+요약)에 나온 감정 표현 점수의 합. KNU 감정사전(±1~2점, "좋지 않다" 같은 구문 포함)과 보완 사전(data/custom_senti.txt)을 씁니다.
     단어 뒤에 <i>않·못·없</i>이 붙거나 앞에 <i>안·못</i>이 오면 부호 반전, <i>정말·너무·매우</i> 등 강조어가 앞에 오면 ×1.5.
+    <i>엔화 급락</i>·<i>수수료 인상</i>처럼 대상에 따라 뜻이 바뀌는 표현은 맥락 규칙(data/context_rules.txt, 해외여행 이용자 기준)이 사전보다 먼저 적용됩니다.
     같은 표현은 글당 한 번만 반영하고, 복합명사의 앞부분(질병관리청의 '질병' 등)은 채점하지 않습니다.
     ${(s.excluded_terms || []).length ? `검색어(${s.excluded_terms.map(esc).join(', ')})가 나온 자리는 채점에서 제외합니다.` : ''}
+    ${s.model?.used ? `감정 표현이 없어 0점인 글은 문장 감정 모델(${esc(s.model.name)})로 판정했습니다: ${s.model.decided}건. 사전과 모델 판정이 다른 글 ${s.model.disagree}건은 게시글 표에서 '판정 갈림'으로 볼 수 있습니다.` : ''}
     각 글 아래 표현에 마우스를 올리면 적용된 규칙이 보입니다.
   </div>`;
   if (_sc) _sc.destroy();
@@ -932,12 +940,21 @@ function sentiList(id, items, cls) {
       </div>
     </div>`).join('');
 }
+// 사전 점수 0 → 모델 판정 / 사전과 모델이 다르면 '판정 갈림'
+function modelNote(a) {
+  if (!a.model_label) return '';
+  const ko = { positive: '긍정', negative: '부정', neutral: '중립' }[a.model_label] + (a.model_emotion ? `(${a.model_emotion})` : '');
+  const pct = Math.round((a.model_conf || 0) * 100);
+  if (a.label_source === 'AI 모델') return `<div style="font-size:10px;color:var(--blue);margin-top:2px" title="감정 사전 표현이 없어 문장 감정 모델로 판정">AI 모델${a.model_emotion ? ' · ' + esc(a.model_emotion) : ''} ${pct}%</div>`;
+  if (a.disagree) return `<div style="font-size:10px;color:var(--amber);margin-top:2px" title="사전 점수와 문장 감정 모델 판정이 다름 — 원문 확인 권장">판정 갈림 · 모델 ${ko} ${pct}%</div>`;
+  return '';
+}
 function fmtScore(v) { v = Math.round((v || 0) * 10) / 10; return (v > 0 ? '+' : '') + v; }
 // 점수 근거: 표현 + 반영 점수, 반전/강조 표시, 마우스오버로 상세 규칙
 function evChips(ev) {
   if (!ev || !ev.length) return '<span class="ev-none">감정 표현 없음 → 0점</span>';
   return ev.map(e => {
-    const mark = (e.note.includes('반전') ? '<i>↺반전</i>' : '') + (e.note.includes('강조') ? '<i>↑강조</i>' : '');
+    const mark = (e.note.includes('맥락') ? '<i>맥락</i>' : '') + (e.note.includes('반전') ? '<i>↺반전</i>' : '') + (e.note.includes('강조') ? '<i>↑강조</i>' : '');
     return `<span class="ev-chip ${e.score > 0 ? 'pos' : 'neg'}" title="${esc(e.note)}">${esc(e.term)} <b>${fmtScore(e.score)}</b>${mark}</span>`;
   }).join('');
 }
@@ -1063,7 +1080,8 @@ function filterArticles() {
   const lbl = document.getElementById('artSentiFilter').value;
   _artFiltered = _artAll.filter(a => {
     const matchQ   = !q || a.title.toLowerCase().includes(q);
-    const matchLbl = lbl === 'all' || a.label === lbl;
+    const matchLbl = lbl === 'all' || a.label === lbl ||
+      (lbl === 'model' && a.label_source === 'AI 모델') || (lbl === 'disagree' && a.disagree);
     return matchQ && matchLbl;
   });
   _sortFiltered();
@@ -1123,7 +1141,7 @@ function _renderArticlePage() {
         <td style="padding:7px 10px;white-space:nowrap">
           <span style="display:inline-flex;align-items:center;gap:5px;font-size:11px;font-family:'IBM Plex Mono',monospace;color:${dot}">
             <span style="width:7px;height:7px;border-radius:50%;background:${dot};flex-shrink:0"></span>${labelStr}
-          </span>
+          </span>${modelNote(a)}
         </td>
         <td style="padding:7px 10px;font-family:'IBM Plex Mono',monospace;font-size:12px;color:${dot};font-weight:600;white-space:nowrap">${fmtScore(a.score)}${split}</td>
         <td style="padding:7px 10px;line-height:1.45">

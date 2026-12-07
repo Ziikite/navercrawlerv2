@@ -376,6 +376,44 @@ Python을 재설치하면서 반드시 해당 옵션을 체크하세요.
 - 점수 **음수** (−) → 부정적 내용
 - 점수 **0** → 중립
 
+채점에 쓰는 파일 (`data/` 폴더, 직접 고칠 수 있음):
+
+| 파일 | 내용 |
+|---|---|
+| `SentiWord_Dict.txt` | KNU 감성 사전 (처음 실행할 때 자동으로 내려받음) |
+| `kosac_senti.txt` | [KOSAC](https://github.com/snunlp/KOSAC) 감정 어휘 중 KNU에 없는 형용사 15개 (간편·깨끗·난해 등) |
+| `custom_senti.txt` | 보완 사전. 위 두 사전보다 우선. 0점으로 적으면 그 단어를 채점에서 뺌 |
+| `context_rules.txt` | 맥락 규칙. "엔화 급락"처럼 대상에 따라 뜻이 바뀌는 표현을 해외여행 이용자 기준으로 채점 (엔화 급락 = +2, 수수료 인상 = −1) |
+
+### 문장 감정 모델 (선택)
+
+"충전이 안 돼서 당황했어요"처럼 감정 사전에 있는 단어 없이 불만을 말하는 글은 사전 방식으로는 0점(중립)이 됩니다.
+문장 감정 모델을 설치하면 **사전 점수가 0인 글만** 모델([KcBERT 감정 분류](https://huggingface.co/alsgyu/sentiment-analysis-fine-tuned-model))이 긍정/부정/중립을 판정합니다.
+사전 점수가 있는 글은 그대로 두고, 모델 판정과 다르면 게시글 표에 **판정 갈림**으로 표시합니다.
+
+```bash
+pip install -r requirements-model.txt   # 약 1GB, 처음 서버를 켤 때 모델(약 400MB)을 내려받음
+```
+
+- 설치하지 않으면 상단 배지에 `AI 모델 미설치`가 뜨고, 사전 방식으로만 동작합니다.
+- 끄려면 서버 실행 전에 `SENTI_MODEL=off`를 설정합니다.
+- 인텔 Mac은 torch가 2.2까지만 설치되므로 `requirements-model.txt`의 버전 제한(transformers 4.50 미만, numpy 2 미만)을 그대로 쓰세요.
+
+#### KoBERT 7감정 모델 직접 학습하기 (선택)
+
+[KoBERT를 활용한 감정분류 모델 구현](https://bbarry-lee.github.io/ai-tech/KoBERT%EB%A5%BC-%ED%99%9C%EC%9A%A9%ED%95%9C-%EA%B0%90%EC%A0%95%EB%B6%84%EB%A5%98-%EB%AA%A8%EB%8D%B8-%EA%B5%AC%ED%98%84.html)과 같은 방법으로
+AI 허브 **감정 분류를 위한 대화 음성 데이터셋**의 **CSV 파일**(발화문·상황 열)을 학습합니다. 음성(wav) 파일은 필요 없습니다.
+
+```bash
+python train_kobert.py 데이터폴더/*.csv        # 결과: models/kobert-emotion/ (약 370MB)
+```
+
+- 감정 7가지(공포·놀람·분노·슬픔·중립·행복·혐오)를 배우고, 분석기에서는 행복 = 긍정, 분노·혐오·공포·슬픔 = 부정, 중립·놀람 = 중립으로 묶습니다. 게시글 표에 가장 강한 감정 이름도 함께 보입니다.
+- `models/kobert-emotion`이 있으면 서버를 켤 때 자동으로 이 모델을 씁니다. 없으면 공개 KcBERT 모델을 씁니다.
+- CPU에서는 오래 걸립니다(인텔 i9 기준 64문장에 약 15초 → 2만 문장 × 5회 반복에 약 5시간). GPU가 있는 Google Colab에서는 약 15분입니다.
+  Colab은 `colab_train_kobert.ipynb`를 [colab.research.google.com](https://colab.research.google.com) → 파일 → 노트 업로드로 열고 위에서부터 실행하면 됩니다.
+- 학습 데이터(대화 음성 전사문)와 카페 글은 말투가 달라서, 블로그의 시험 정확도(약 92%)가 카페 글에서도 그대로 나온다는 보장은 없습니다.
+
 ### 연관어 네트워크란?
 
 같은 게시글에서 함께 자주 등장하는 단어들을 선으로 연결한 그래프입니다.

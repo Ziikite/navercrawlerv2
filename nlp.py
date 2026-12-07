@@ -10,6 +10,7 @@ import httpx
 DATA_DIR = os.path.join(os.path.dirname(__file__), "data")
 SENTI_PATH = os.path.join(DATA_DIR, "SentiWord_Dict.txt")
 CUSTOM_SENTI_PATH = os.path.join(DATA_DIR, "custom_senti.txt")
+KOSAC_SENTI_PATH = os.path.join(DATA_DIR, "kosac_senti.txt")
 SENTI_URL = "https://raw.githubusercontent.com/park1200656/KnuSentiLex/master/SentiWord_Dict.txt"
 
 # ── Kiwi (kiwipiepy) 초기화 ─────────────────────────────────────
@@ -38,7 +39,82 @@ def okt_status() -> dict:
     return {"ready": _kiwi_ready, "error": _kiwi_error}
 
 
-# ── KNU SentiLex ────────────────────────────────────────────────
+# ── 문장 감정 모델 (선택: torch·transformers가 설치돼 있을 때만) ───────────
+# 사전 점수가 0인 글(감정 단어 없이 "충전이 안 돼요" 같은 글)만 이 모델로 판정한다.
+# train_kobert.py로 학습한 KoBERT 7감정 모델이 있으면 그것을, 없으면 공개 KcBERT 3분류 모델을 쓴다
+_LOCAL_MODEL = os.path.join(os.path.dirname(__file__), "models", "kobert-emotion")
+SENTI_MODEL = os.environ.get("SENTI_MODEL") or (
+    _LOCAL_MODEL if os.path.exists(os.path.join(_LOCAL_MODEL, "config.json"))
+    else "alsgyu/sentiment-analysis-fine-tuned-model")
+# shortcut: alsgyu 모델은 카드에 라벨 순서가 없어 점검 문장 24개로 추정(부정·중립·긍정), 다른 모델로 바꾸면 다시 확인
+_GENERIC_LABELS = ("negative", "neutral", "positive")
+# 7감정(AI 허브 대화 음성 데이터셋) → 긍정/부정/중립. 놀람은 좋고 나쁨이 갈리지 않아 중립
+_EMOTION_POLARITY = {"행복": "positive", "중립": "neutral", "놀람": "neutral",
+                     "공포": "negative", "분노": "negative", "슬픔": "negative", "혐오": "negative"}
+_model_labels: list[tuple[str, Optional[str]]] = []  # 출력 위치별 (극성, 감정 이름)
+_model = None
+_model_tok = None
+_model_ready = False
+_model_error: Optional[str] = None
+
+
+_model_lock = threading.Lock()
+
+
+def init_model():
+    global _model, _model_tok, _model_ready, _model_error
+    with _model_lock:
+        if _model_ready:
+            return
+        if SENTI_MODEL.lower() in ("", "off", "none"):
+            _model_error = "꺼짐"
+            return
+        try:
+            import torch  # noqa: F401  설치 여부 확인
+            from transformers import AutoModelForSequenceClassification, AutoTokenizer
+        except ModuleNotFoundError:
+            _model_error = "미설치"
+            return
+        try:
+            if os.path.exists(os.path.join(SENTI_MODEL, "spiece.model")):   # KoBERT(SentencePiece)
+                from kobert_tok import KoBERTTokenizer
+                _model_tok = KoBERTTokenizer.from_pretrained(SENTI_MODEL)
+            else:
+                _model_tok = AutoTokenizer.from_pretrained(SENTI_MODEL)
+            _model = AutoModelForSequenceClassification.from_pretrained(SENTI_MODEL).eval()
+            names = [_model.config.id2label[i] for i in range(_model.config.num_labels)]
+            _model_labels[:] = ([(_EMOTION_POLARITY[n], n) for n in names]
+                                if all(n in _EMOTION_POLARITY for n in names)
+                                else [(p, None) for p in _GENERIC_LABELS])
+            _model_ready, _model_error = True, None
+        except Exception as exc:
+            _model_error = str(exc)[:80]
+
+
+def model_status() -> dict:
+    name = "KoBERT 7감정 (직접 학습)" if SENTI_MODEL == _LOCAL_MODEL else SENTI_MODEL
+    return {"ready": _model_ready, "error": _model_error, "name": name}
+
+
+def _model_predict(texts: list[str], batch: int = 32) -> Optional[list[tuple[str, float, Optional[str]]]]:
+    """(극성, 극성 확률, 가장 강한 감정 이름). 극성 확률은 같은 극성 감정들의 확률 합."""
+    if not _model_ready or not texts:
+        return None
+    import torch
+    out: list[tuple[str, float, Optional[str]]] = []
+    with torch.no_grad():
+        for i in range(0, len(texts), batch):
+            enc = _model_tok(texts[i:i + batch], padding=True, truncation=True,
+                             max_length=128, return_tensors="pt")
+            for p in _model(**enc).logits.softmax(-1):
+                by_pol: dict[str, float] = defaultdict(float)
+                for (pol, _), v in zip(_model_labels, p.tolist()):
+                    by_pol[pol] += v
+                pol = max(by_pol, key=by_pol.get)
+                out.append((pol, round(by_pol[pol], 2), _model_labels[int(p.argmax())][1]))
+    return out
+
+
 _senti: dict[str, int] = {}
 _senti_src: dict[str, str] = {}          # 단어 → 출처(KNU/보완)
 _phrase_index: dict[str, list[str]] = {}  # 구문 첫 어절 → 구문 목록(긴 것 먼저)
@@ -62,7 +138,7 @@ async def load_senti():
             _senti_error = str(exc)
             return
     try:
-        for path, src in ((SENTI_PATH, "KNU"), (CUSTOM_SENTI_PATH, "보완")):
+        for path, src in ((SENTI_PATH, "KNU"), (KOSAC_SENTI_PATH, "KOSAC"), (CUSTOM_SENTI_PATH, "보완")):
             if not os.path.exists(path):
                 continue
             with open(path, "r", encoding="utf-8") as f:
@@ -97,9 +173,38 @@ async def load_senti():
             phrases[k].sort(key=len, reverse=True)
         _phrase_index.clear()
         _phrase_index.update(phrases)
+        _load_context_rules()
         _senti_loaded = True
     except Exception as exc:
         _senti_error = str(exc)
+
+
+CONTEXT_RULES_PATH = os.path.join(DATA_DIR, "context_rules.txt")
+_context_rules: list[tuple[re.Pattern, re.Pattern, float, str]] = []  # (대상→변화, 변화→대상, 점수, 대표 표현)
+
+
+def _load_context_rules():
+    _context_rules.clear()
+    if not os.path.exists(CONTEXT_RULES_PATH):
+        return
+    with open(CONTEXT_RULES_PATH, encoding="utf-8") as f:
+        for line in f:
+            parts = line.rstrip("\n").split("\t")
+            if line.startswith("#") or len(parts) < 3:
+                continue
+            try:
+                score = float(parts[2])
+            except ValueError:
+                continue
+            t = "|".join(re.escape(w.strip()) for w in parts[0].split("|") if w.strip())
+            c = "|".join(re.escape(w.strip()) for w in parts[1].split("|") if w.strip())
+            if not t or not c:
+                continue
+            _context_rules.append((
+                re.compile(rf"(?P<t>{t})[^.!?\n,]{{0,10}}?(?P<c>{c})"),
+                # '급락한 엔화'처럼 변화 표현이 대상을 바로 꾸미는 경우만 (하락에 엔화 ×)
+                re.compile(rf"(?P<c>{c})(?:한|된|하는|되는|진|던)?\s?(?P<t>{t})"),
+                score, parts[1].split("|")[0].strip()))
 
 
 def senti_status() -> dict:
@@ -177,7 +282,7 @@ def _tokens(text: str) -> list[tuple[str, str, int, str]]:
     """(형태, 품사, 시작위치, 원형) — Kiwi 실패 시 어절 단위 폴백."""
     if _kiwi_ready and _kiwi:
         try:
-            return [(t.form, t.tag, t.start, t.lemma or t.form) for t in _kiwi.tokenize(text)]
+            return [(t.form, t.tag.split("-")[0], t.start, t.lemma or t.form) for t in _kiwi.tokenize(text)]
         except Exception:
             pass
     return [(m.group(), "NNG", m.start(), m.group()) for m in re.finditer(r"[가-힣]{2,}", text)]
@@ -196,6 +301,17 @@ def _score_text(text: str, exclude: frozenset = frozenset()) -> tuple[float, lis
     # 검색어가 나온 자리는 채점하지 않음 (본문 다른 곳의 같은 단어는 채점)
     covered: list[tuple[int, int]] = [
         (m.start(), m.end()) for q in exclude for m in re.finditer(re.escape(q), text)]
+
+    # 0) 맥락 규칙: '엔화 급락'처럼 대상에 따라 뜻이 바뀌는 변화 표현은 사전 점수 대신 규칙 점수
+    # shortcut: '엔화가 떨어지지 않았다' 같은 부정어는 반영 안 함, 오탐 사례가 나오면 2) 의 반전 로직 재사용
+    for fwd, rev, rscore, label in _context_rules:
+        for m in [*fwd.finditer(text), *rev.finditer(text)]:
+            cs, ce = m.span("c")
+            if any(a <= cs < b for a, b in covered):
+                continue
+            covered.append((cs, ce))
+            evidence.append({"term": f"{m.group('t')} {label}", "score": rscore,
+                             "note": f"맥락 규칙 {m.group('t')}+{m.group('c')} → {_fmt(rscore)} (context_rules.txt, 사전 점수 대신)"})
 
     # 1) 사전의 여러 어절 구문 (부정 표현이 이미 포함돼 있어 반전 규칙은 적용하지 않음)
     free_from = 0
@@ -289,11 +405,27 @@ def sentiment_analysis(items: list[dict], query: str = "") -> dict:
     # 검색어 자체가 감정어면(예: '행복주택'의 '행복') 모든 글이 한쪽으로 쏠리므로 채점에서 뺀다
     exclude = frozenset(w for w in query.split() if w)
     records = []
-    for item in items:
+    texts = [" ".join(_strip_html(it.get("title", "") + " " + it.get("description", "")).split())
+             for it in items]
+    try:
+        preds = _model_predict(texts)
+    except Exception as exc:          # 모델이 실패해도 사전 방식 결과는 낸다
+        print(f"[WARN] 감정 모델: {exc}")
+        preds = None
+    for i, item in enumerate(items):
         text = item.get("title", "") + " " + item.get("description", "")
         s, evidence = _score_text(text, exclude)
         label = "positive" if s > 0 else ("negative" if s < 0 else "neutral")
+        m_label, m_conf, m_emotion = preds[i] if preds else (None, None, None)
+        source = "사전"
+        if s == 0 and m_label:
+            label, source = m_label, "AI 모델"
         records.append({
+            "label_source": source,
+            "model_label": m_label,
+            "model_conf": m_conf,
+            "model_emotion": m_emotion,
+            "disagree": bool(m_label and s != 0 and m_label != label),
             "title": item.get("title", ""),
             "link": item.get("link", ""),
             "date": _resolve_date(item),
@@ -304,9 +436,9 @@ def sentiment_analysis(items: list[dict], query: str = "") -> dict:
             "evidence": evidence,
         })
     scores = [r["score"] for r in records]
-    pos = sum(1 for s in scores if s > 0)
-    neg = sum(1 for s in scores if s < 0)
-    neu = len(scores) - pos - neg
+    pos = sum(1 for r in records if r["label"] == "positive")
+    neg = sum(1 for r in records if r["label"] == "negative")
+    neu = len(records) - pos - neg
     avg = round(sum(scores) / len(scores), 3) if scores else 0
     sorted_all = sorted(records, key=lambda x: x["score"], reverse=True)
     return {
@@ -315,6 +447,9 @@ def sentiment_analysis(items: list[dict], query: str = "") -> dict:
         "top_positive": [r for r in sorted_all if r["score"] > 0][:5],
         "top_negative": [r for r in sorted_all[::-1] if r["score"] < 0][:5],
         "excluded_terms": sorted(exclude),
+        "model": {"name": SENTI_MODEL, "used": preds is not None,
+                  "decided": sum(1 for r in records if r["label_source"] == "AI 모델"),
+                  "disagree": sum(1 for r in records if r["disagree"])},
         "timeline": _sentiment_timeline(records),
         "terms": _term_analysis(items, records, exclude),
         "articles": records,   # ← 게시글별 감정 점수 전체

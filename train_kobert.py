@@ -27,6 +27,7 @@ from kobert_tok import KoBERTTokenizer
 LABELS = ["fear", "surprise", "angry", "sadness", "neutral", "happiness", "disgust"]
 KO = {"fear": "공포", "surprise": "놀람", "angry": "분노", "sadness": "슬픔",
       "neutral": "중립", "happiness": "행복", "disgust": "혐오"}
+ALIAS = {"sad": "sadness", "anger": "angry"}  # 4차·5차년도 CSV의 표기
 
 
 def read_csv(path: str) -> list[tuple[str, str]]:
@@ -41,7 +42,8 @@ def read_csv(path: str) -> list[tuple[str, str]]:
         raise SystemExit(f"{path}: 인코딩을 알 수 없습니다")
     if not rows or "발화문" not in rows[0] or "상황" not in rows[0]:
         raise SystemExit(f"{path}: '발화문'·'상황' 열이 없습니다 (열: {list(rows[0]) if rows else '없음'})")
-    return [(r["발화문"].strip(), r["상황"].strip().lower()) for r in rows]
+    labs = (r["상황"].strip().lower() for r in rows)
+    return [(r["발화문"].strip(), ALIAS.get(l, l)) for r, l in zip(rows, labs)]
 
 
 def load(paths: list[str]) -> list[tuple[str, int]]:
